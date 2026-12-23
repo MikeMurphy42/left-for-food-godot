@@ -29,6 +29,8 @@ var add_layer: Node2D
 var hud: Control
 var rng := RandomNumberGenerator.new()
 var sp: RefCounted                # spells engine
+var rig: RefCounted
+var gibs: Array = []
 var keys_dir := Vector2.ZERO
 var stick := {"id": -1, "o": Vector2.ZERO, "p": Vector2.ZERO}
 var touch := false
@@ -70,6 +72,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	sp = load("res://scripts/spells.gd").new()
+	rig = load("res://scripts/rig.gd").new()
 	sp.g = self
 
 func start(c: Dictionary, ui_node: Node, hud_node: Control) -> void:
@@ -155,6 +158,7 @@ func new_run() -> void:
 	gems = []
 	decals = []
 	corpses = []
+	gibs = []
 	fxs = []
 	bombs_fly = []
 	texts = []
@@ -328,7 +332,7 @@ func mk_z(type: String, x: float, y: float) -> Dictionary:
 		hp = 900.0 * D.hp * (1.0 + .5 * (wv - 1)) * (1.0 + G.t / 400.0)
 	return {"x": x, "y": y, "vx": 0.0, "vy": 0.0, "type": type, "d": d, "hp": hp, "max": hp, "spd": 64.0 * d.spd * R(.9, 1.1) * minf(1.5, 1.0 + G.t / 500.0) * D.spd,
 		"r": float(d.r), "dmg": (6.0 + G.t / 110.0 + wv) * d.dmg * D.dmg * (1.6 if type == "boss" else 1.0) * .8, "atk": 0.0, "flash": 0.0, "slow": 0.0, "burn": 0.0, "frz": 0.0, "stun": 0.0, "psn": 0.0,
-		"ph": R(0, 6.28), "dead": false, "hitT": 0.0, "flip": 1, "ouch": 0.0, "born": 0.0, "spitT": R(1, 3), "spawnT": 0.0}
+		"ph": R(0, 6.28), "lost": {}, "stain": [], "view": "f", "lastD": 0.0, "dead": false, "hitT": 0.0, "flip": 1, "ouch": 0.0, "born": 0.0, "spitT": R(1, 3), "spawnT": 0.0}
 
 func spawn_z(dt: float) -> void:
 	var D: Dictionary = G.D
@@ -456,8 +460,10 @@ func hit_z(z: Dictionary, dmg: float, st_: Variant = null, kx: float = 0.0, ky: 
 		spark(z.x, z.y - 40, 4, mc, 230)
 		if rng.randf() < .5:
 			Core.sfx("hit", .35)
-		if Core.save.set.gore and rng.randf() < .6:
-			blood(z.x, z.y - 40, 3)
+		if Core.save.set.gore:
+			if rng.randf() < .6:
+				blood(z.x, z.y - 40, 3)
+			gore_hit(z, dmg)
 	if dmg >= 1 and not quiet:
 		texts.append({"x": z.x + R(-8, 8), "y": z.y - z.d.h * 1.05, "s": str(int(dmg)), "c": Color(1, .82, .3) if dmg > 40 else Color.WHITE, "t": 0.0, "big": dmg > 40})
 	if z.hp <= 0:
@@ -471,7 +477,11 @@ func kill_z(z: Dictionary, pop: bool = false) -> void:
 	Core.sfx("kill" if rng.randf() < .5 else "gib", .7)
 	spark(z.x, z.y - 30, 7, Color.WHITE, 300)
 	if not pop:
-		corpses.append({"type": z.type, "x": z.x, "y": z.y, "flip": z.flip, "t": 0.0, "rot": (1 if rng.randf() < .5 else -1) * R(1.3, 1.7)})
+		corpses.append({"type": z.type, "x": z.x, "y": z.y, "flip": z.flip, "t": 0.0, "rot": (1 if rng.randf() < .5 else -1) * R(1.3, 1.7), "view": z.view, "dir": 1 if rng.randf() < .5 else -1, "lost": z.lost, "stain": z.stain})
+		if Core.save.set.gore and (z.lastD > z.max * .45 or rng.randf() < .22):
+			dismember(z, true)
+		elif Core.save.set.gore and not rig.TH.has(z.type):
+			meat_gibs(z.x, z.y, 3)
 		if corpses.size() > 40:
 			corpses.pop_front()
 		if Core.save.set.gore:
@@ -507,6 +517,86 @@ func kill_z(z: Dictionary, pop: bool = false) -> void:
 		sp.curse_death(z)
 	if z.get("pg", 0.0) > 0 and sp.clouds.size() < 14:
 		sp.clouds.append({"x": z.x, "y": z.y, "r": 95.0, "t": 0.0, "d": 3.2, "dps": 14.0, "pl": true, "col": "#9bff5a", "tk": 0.0})
+
+func gore_hit(z: Dictionary, dmg: float) -> void:
+	if z.type == "boss" and rng.randf() < .5:
+		return
+	var parts := ["torso", "torso", "head", "hips"]
+	z.stain.append({"p": parts[rng.randi() % 4], "ox": R(-.25, .25), "oy": R(-.25, .25), "s": R(.3, .55), "k": ["d_splat1", "d_splat2", "g_spray"][rng.randi() % 3]})
+	if z.stain.size() > 7:
+		z.stain.pop_front()
+	if rig.TH.has(z.type) and dmg > z.max * .3 and z.hp > 0 and z.type != "boss" and rng.randf() < .5:
+		dismember(z, false)
+
+func meat_gibs(x: float, y: float, n: int) -> void:
+	for i in n:
+		var a := R(0, TAU)
+		var v := R(70, 220)
+		var nm: String = ["g_meat1", "g_meat2", "g_bone", "g_eye", "g_hand"][rng.randi() % 5]
+		gibs.append({"img": nm, "w": 20.0 + R(0, 10), "hh": 20.0 + R(0, 10), "x": x, "y": y, "h": R(20, 60), "vx": cos(a) * v, "vy": sin(a) * v * .6, "vh": R(160, 340), "r": R(0, TAU), "vr": R(-10, 10), "t": 0.0, "landed": false})
+	while gibs.size() > 70:
+		gibs.pop_front()
+
+func dismember(z: Dictionary, kill: bool) -> void:
+	if not rig.TH.has(z.type):
+		return
+	var opts := []
+	for l in ["armR", "armL", "legR", "legL"]:
+		if not z.lost.has(l):
+			opts.append(l)
+	if opts.is_empty():
+		return
+	var pick := [opts[rng.randi() % opts.size()]]
+	if kill and opts.size() > 1 and rng.randf() < .5:
+		pick.append(opts[rng.randi() % opts.size()])
+	var sc: float = rig.scale_of(z.type)
+	for l in pick:
+		if z.lost.has(l):
+			continue
+		z.lost[l] = 1
+		if l.begins_with("leg") and not kill:
+			z.spd *= .7
+		var pcs := ["armU", "armF"] if l.begins_with("arm") else ["legU", "legL"]
+		for p in pcs:
+			var tx: Texture2D = rig.img(z.type, "f", p)
+			if tx == null:
+				continue
+			var a := R(0, TAU)
+			var v := R(80, 240)
+			gibs.append({"tex": tx, "w": tx.get_size().x * sc, "hh": tx.get_size().y * sc, "x": z.x, "y": z.y, "h": R(30, 70), "vx": cos(a) * v, "vy": sin(a) * v * .6, "vh": R(180, 380), "r": R(0, TAU), "vr": R(-9, 9), "t": 0.0, "landed": false})
+		for i in 6:
+			fxs.append({"k": "deb", "x": z.x, "y": z.y, "h": R(30, 70), "vx": R(-120, 120), "vy": R(-80, 80), "vh": R(100, 260), "t": 0.0, "d": R(.4, .8), "sz": R(2, 5), "col": Color("a3121c")})
+		Core.sfx("gib", .6)
+	if kill:
+		meat_gibs(z.x, z.y, 3)
+	while gibs.size() > 70:
+		gibs.pop_front()
+
+func update_gibs(dt: float) -> void:
+	for i in range(gibs.size() - 1, -1, -1):
+		var q: Dictionary = gibs[i]
+		q.t += dt
+		if q.t > 13:
+			gibs.remove_at(i)
+			continue
+		if q.landed:
+			continue
+		q.vh -= 900.0 * dt
+		q.h += q.vh * dt
+		q.x += q.vx * dt
+		q.y += q.vy * dt
+		q.r += q.vr * dt
+		if q.h <= 0:
+			q.h = 0.0
+			if q.vh < -140:
+				q.vh = -q.vh * .3
+				q.vx *= .5
+				q.vy *= .5
+				q.vr *= .4
+			else:
+				q.landed = true
+			if Core.save.set.gore:
+				add_decal(["d_splat1", "d_splat2"][rng.randi() % 2], q.x, q.y, R(30, 55), .85)
 
 func puddle(x: float, y: float) -> void:
 	sp.gz.append({"x": x, "y": y, "r": 60.0, "t": 0.0, "d": 3.0, "dps": 8.0, "st": {"slow": .5}, "col": "#9bff5a", "tk": 0.0, "bad": true})
@@ -1075,19 +1165,19 @@ func toggle_pause() -> void:
 		ui.hide_pause()
 
 func btn_pos() -> Dictionary:
-	return {"dash": Vector2(view.x - 90, view.y - 120), "bomb": Vector2(view.x - 190, view.y - 70), "swap": Vector2(view.x - 90, view.y - 240), "pause": Vector2(view.x - 40, 40)}
+	return {"dash": Vector2(view.x - 120, view.y - 140), "bomb": Vector2(view.x - 270, view.y - 90), "swap": Vector2(view.x - 120, view.y - 310), "pause": Vector2(view.x - 56, 56)}
 
 func _touch(e: InputEventScreenTouch) -> void:
 	if e.pressed:
 		var b := btn_pos()
 		var p: Vector2 = e.position
-		if p.distance_to(b.dash) < 58:
+		if p.distance_to(b.dash) < 90:
 			do_dash()
-		elif p.distance_to(b.bomb) < 46:
+		elif p.distance_to(b.bomb) < 72:
 			throw_bomb()
-		elif p.distance_to(b.swap) < 46:
+		elif p.distance_to(b.swap) < 72:
 			swap_main(1)
-		elif p.distance_to(b.pause) < 34:
+		elif p.distance_to(b.pause) < 52:
 			toggle_pause()
 		elif stick.id < 0 and p.x < view.x * .62:
 			stick.id = e.index
@@ -1176,6 +1266,7 @@ func swap_main(dir: int) -> void:
 		if Core.save.mw.has(k):
 			unl.append(k)
 	if unl.size() < 2:
+		say("Only one Main Magic unlocked. Buy more in the Shop!", 1.6)
 		return
 	var i := unl.find(P.mm)
 	P.mm = unl[(i + dir + unl.size()) % unl.size()]
@@ -1278,6 +1369,7 @@ func update_play(dt: float) -> void:
 	update_zombies(dt)
 	update_gems(dt)
 	update_fx(dt)
+	update_gibs(dt)
 	for i in range(bombs_fly.size() - 1, -1, -1):
 		var b: Dictionary = bombs_fly[i]
 		b.t += dt
@@ -1522,13 +1614,32 @@ func _draw() -> void:
 	for c in corpses:
 		if not vr.has_point(Vector2(c.x, c.y)):
 			continue
-		var a := 1.0 - maxf(0.0, c.t - 3.0) / 1.5
+		var a := 1.0 - maxf(0.0, c.t - 8.0) / 3.0
 		if a <= 0:
+			continue
+		if rig.TH.has(c.type):
+			rig.draw(self, c.x, c.y, c.type, c.view, c.flip, "idle", 0.0, 0.0, {"fall": minf(1.0, c.t * 3.2), "dir": c.dir, "lost": c.lost, "stain": c.stain, "alpha": a * .95})
 			continue
 		var fake := {"d": Core.ZT[c.type], "flip": c.flip, "ph": 0.0, "frz": 0.0, "stun": 0.0, "burn": 0.0, "psn": 0.0, "ouch": 0.0, "x": c.x, "y": c.y}
 		var u := minf(1.0, c.t / .3)
 		draw_set_transform(Vector2(c.x, c.y + 4), c.rot * u * .5, Vector2.ONE)
 		ztex_draw_flat(fake, a * .85)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# flying limbs and gibs
+	for q in gibs:
+		if not vr.has_point(Vector2(q.x, q.y)):
+			continue
+		var ga: float = 1.0 - maxf(0.0, q.t - 10.0) / 3.0
+		if ga <= 0:
+			continue
+		var gt: Texture2D = q.tex if q.has("tex") else Core.tex(q.img)
+		if gt == null:
+			continue
+		if q.h > 2:
+			draw_set_transform(Vector2(q.x, q.y), 0.0, Vector2(1, .4))
+			draw_circle(Vector2.ZERO, q.w * .3, Color(0, 0, 0, .3 * ga))
+		draw_set_transform(Vector2(q.x, q.y - q.h - q.hh * .25), q.r, Vector2.ONE)
+		draw_texture_rect(gt, Rect2(-q.w / 2, -q.hh / 2, q.w, q.hh), false, Color(1, 1, 1, ga))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# sorted things
 	var items := []
@@ -1624,7 +1735,23 @@ func draw_zombie(z: Dictionary) -> void:
 	var a := born
 	if z.type == "wraith":
 		a *= .65 + sin(anim_t * 6 + z.ph) * .25
-	ztex_draw(z, Vector2(z.x, z.y + 4), z.flash > 0, a)
+	if rig.TH.has(z.type):
+		var sa := sin(atan2(P.y - z.y, P.x - z.x))
+		z.view = "f" if sa > .72 else ("b" if sa < -.72 else "s")
+		var still: bool = z.frz > 0 or z.stun > 0
+		var kk := clampf(z.spd / 90.0, .6, 2.2)
+		var tt := fmod(z.ph * kk / TAU, 1.0)
+		var atkA: float = 1.0 - (z.atk - .4) / .3 if z.atk > .4 else 0.0
+		var o := {"hit": maxf(0.0, z.ouch / .15), "bright": z.flash > 0, "lost": z.lost, "stain": z.stain, "alpha": a}
+		if z.frz > 0:
+			o.tint = Color(.6, .8, 1.3)
+		elif z.burn > 0:
+			o.tint = Color(1.4, .8, .6)
+		elif z.psn > 0:
+			o.tint = Color(.7, 1.2, .6)
+		rig.draw(self, z.x, z.y, z.type, z.view, z.flip, "idle" if still else "walk", tt, atkA, o)
+	else:
+		ztex_draw(z, Vector2(z.x, z.y + 4), z.flash > 0, a)
 	if (z.type == "boss" or z.max > 400) and z.hp < z.max:
 		var w := 60.0 if z.type != "boss" else 120.0
 		var y: float = z.y - z.d.h - 14
