@@ -266,7 +266,7 @@ func sfx(n: String, vol: float = 1.0) -> void:
 	pi = (pi + 1) % pool.size()
 	p.stream = sfx_streams[n]
 	p.pitch_scale = SFXMAP[n][1] * randf_range(.92, 1.08)
-	p.volume_db = linear_to_db(clampf(vol * save.set.vol, 0.001, 1.0))
+	p.volume_db = linear_to_db(clampf(vol * float(save.set.get("sv", 1.0)), 0.001, 1.0))
 	p.play()
 
 func play_music(i: int = -1) -> void:
@@ -274,6 +274,8 @@ func play_music(i: int = -1) -> void:
 		music.stop()
 		return
 	var nm: String = tracks[i if i >= 0 else randi() % tracks.size()]
+	if i < 0 and save.set.has("track"):
+		nm = save.set.track
 	if nm == cur_track and music.playing:
 		return
 	var p := "res://music/m_%s.mp3" % nm
@@ -282,7 +284,7 @@ func play_music(i: int = -1) -> void:
 	var s: AudioStreamMP3 = load(p)
 	s.loop = true
 	music.stream = s
-	music.volume_db = linear_to_db(.35 * save.set.vol)
+	music.volume_db = linear_to_db(maxf(.001, .35 * float(save.set.get("mv", 1.0))))
 	music.play()
 	cur_track = nm
 

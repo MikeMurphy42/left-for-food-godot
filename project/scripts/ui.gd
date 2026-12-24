@@ -241,26 +241,87 @@ func draw_hud() -> void:
 		hud.draw_string(f, Vector2(0, vs.y - 10), "WASD move   Shift dash   Space bomb   Q swap magic   Esc pause", HORIZONTAL_ALIGNMENT_RIGHT, vs.x - 12, 13, Color(1, 1, 1, .35))
 
 # ------------------------------------------------------------ main menu
+func today_str() -> String:
+	return Time.get_date_string_from_system()
+
+func daily_gift() -> int:
+	var d: Dictionary = Core.save.get("daily", {})
+	if d.get("d", "") == today_str():
+		return 0
+	var yd := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) - 86400)
+	var st: int = int(d.get("s", 0)) if d.get("d", "") == yd else 0
+	return 100 + 25 * mini(st, 6)
+
 func show_main() -> void:
 	hud.visible = false
 	Core.stop_music()
 	Core.play_music(0)
-	var vb := new_ov(.55, "LFF_Story_Stage1_v1")
-	lbl(vb, "VAMPIRE HUNTER", 64, Color(1, .35, .35))
-	lbl(vb, "GODOT EDITION   by MAJIK GAMES", 22, Color(.8, .7, 1))
-	lbl(vb, "Profile: " + Core.prof_name() + "     Gold " + str(Core.save.gold) + "     Gems " + str(Core.save.gems) + "     Best " + fmt_t(Core.save.best), 20, Color(1, .9, .5))
-	btn(vb, "STORY MODE  (stop %d of %d)" % [mini(int(Core.save.story) + 1, Core.STOPS.size()), Core.STOPS.size()], func(): pick_diff("story"), 28, 66)
-	btn(vb, "ENDLESS SURVIVAL", func(): pick_diff("endless"), 28, 66)
+	var vb := new_ov(.35, "menu_background")
+	var lg := TextureRect.new()
+	lg.texture = Core.tex("logo_left_for_food")
+	lg.custom_minimum_size = Vector2(0, 170)
+	lg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	lg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	vb.add_child(lg)
+	lbl(vb, "GODOT EDITION   by MAJIK GAMES", 20, Color(.85, .75, 1))
+	var chips := hrow(vb)
+	chips.alignment = BoxContainer.ALIGNMENT_CENTER
+	lbl(chips, "Gold " + str(Core.save.gold), 24, Color(1, .85, .3), true, 120)
+	lbl(chips, "Gems " + str(Core.save.gems), 24, Color(.5, .9, 1), true, 120)
+	lbl(chips, "Best " + fmt_t(Core.save.best), 24, Color.WHITE, true, 120)
+	var ch2 := hrow(vb)
+	btn(ch2, "Profile: " + Core.prof_name(), show_profiles, 22, 52)
+	btn(ch2, "Difficulty: " + str(Core.save.diff).capitalize(), func():
+		var ks: Array = ["easy", "normal", "hard", "nightmare"]
+		Core.save.diff = ks[(ks.find(Core.save.diff) + 1) % ks.size()]
+		Core.persist()
+		show_main(), 22, 52)
+	btn(vb, "PLAY", pick_mode, 36, 84)
+	var g := daily_gift()
+	if g > 0:
+		btn(vb, "DAILY GIFT  +%d gold" % g, func():
+			var d: Dictionary = Core.save.get("daily", {})
+			var yd := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) - 86400)
+			var st: int = int(d.get("s", 0)) if d.get("d", "") == yd else 0
+			Core.save.gold += g
+			Core.save.daily = {"d": today_str(), "s": st + 1}
+			Core.persist()
+			Core.sfx("gold", .8)
+			show_main(), 28, 64)
 	var h := hrow(vb)
-	btn(h, "SHOP", show_shop_menu)
-	btn(h, "AWARDS", show_awards)
+	btn(h, "SHOP", show_shop_menu, 28, 66)
+	btn(h, "AWARDS", show_awards, 28, 66)
 	var h2 := hrow(vb)
-	btn(h2, "PROFILES", show_profiles)
-	btn(h2, "SETTINGS", show_settings)
+	btn(h2, "SETTINGS", show_settings, 28, 66)
+	btn(h2, "EXIT", func():
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("location.href='https://majikhub.github.io/'")
+		else:
+			get_tree().quit(), 28, 66)
 	var h3 := hrow(vb)
-	btn(h3, "HOW TO PLAY", func(): show_tut(0, show_main))
-	btn(h3, "DEV", show_dev)
-	lbl(vb, "Godot " + Engine.get_version_info().string + "   build " + Core.VERSION, 14, Color(1, 1, 1, .4))
+	btn(h3, "HOW TO PLAY", func(): show_tut(0, show_main), 20, 48)
+	btn(h3, "DEV", show_dev, 20, 48)
+
+func pick_mode() -> void:
+	var vb := new_ov(.8)
+	lbl(vb, "CHOOSE MODE", 44, Color(1, .85, .5))
+	btn(vb, "SINGLE PLAYER", show_single, 32, 78)
+	btn(vb, "MULTIPLAYER   (soon)", func():
+		show_note("MULTIPLAYER", "We are working on multiplayer.\nFor now, play Single Player.", pick_mode), 32, 78)
+	btn(vb, "BACK", show_main, 26, 60)
+
+func show_single() -> void:
+	var vb := new_ov(.8)
+	lbl(vb, "SINGLE PLAYER", 44, Color(1, .85, .5))
+	btn(vb, "STORY MODE  (stop %d of %d)" % [mini(int(Core.save.story) + 1, Core.STOPS.size()), Core.STOPS.size()], func(): pick_diff("story"), 30, 78)
+	btn(vb, "ENDLESS SURVIVAL", func(): pick_diff("endless"), 30, 78)
+	btn(vb, "BACK", pick_mode, 26, 60)
+
+func show_note(t: String, msg: String, back: Callable) -> void:
+	var vb := new_ov(.85)
+	lbl(vb, t, 42, Color(1, .85, .5))
+	lbl(vb, msg, 26)
+	btn(vb, "OK", back, 30, 70)
 
 func pick_diff(mode: String) -> void:
 	var vb := new_ov(.8)
@@ -313,12 +374,31 @@ func show_tut(i: int, done: Callable) -> void:
 		btn(h, "GOT IT", done)
 
 # ------------------------------------------------------------ settings / profiles / dev
+const SONGS := ["dusk-caravan", "black-glass-city-night", "gathering-storm", "urgent-marimba-beat", "quiet-strain-dread"]
+const SONG_NAMES := ["1 Dusk", "2 Black Glass", "3 Storm", "4 Marimba", "5 Dread"]
+
+func vol_slider(vb: Control, nm: String, key: String, tick: Callable) -> void:
+	var S: Dictionary = Core.save.set
+	var vl := lbl(vb, "%s: %d%%" % [nm, int(float(S.get(key, 1.0)) * 100)], 24)
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = .05
+	sl.value = float(S.get(key, 1.0))
+	sl.custom_minimum_size = Vector2(0, 52)
+	sl.value_changed.connect(func(v):
+		S[key] = v
+		vl.text = "%s: %d%%" % [nm, int(v * 100)]
+		tick.call()
+		Core.persist())
+	vb.add_child(sl)
+
 func show_settings() -> void:
 	var vb := new_ov(.85)
-	lbl(vb, "SETTINGS", 42, Color(1, .85, .5))
+	lbl(vb, "SETTINGS", 44, Color(1, .85, .5))
 	var S: Dictionary = Core.save.set
 	var tog := func(key: String, nm: String):
-		var b := btn(vb, "", func(): pass)
+		var b := btn(vb, "", func(): pass, 26, 60)
 		b.text = nm + ": " + ("ON" if S[key] else "OFF")
 		b.pressed.connect(func():
 			S[key] = not S[key]
@@ -330,25 +410,64 @@ func show_settings() -> void:
 					Core.stop_music()
 			Core.persist())
 	tog.call("music", "Music")
-	tog.call("sfx", "Sound effects")
-	tog.call("gore", "Gore and blood")
+	tog.call("sfx", "Sound")
+	tog.call("gore", "Gore")
 	tog.call("shake", "Screen shake")
-	var vl := lbl(vb, "Volume: %d%%" % int(S.vol * 100), 22)
-	var sl := HSlider.new()
-	sl.min_value = 0.0
-	sl.max_value = 1.0
-	sl.step = .05
-	sl.value = S.vol
-	sl.custom_minimum_size = Vector2(0, 40)
-	sl.value_changed.connect(func(v):
-		S.vol = v
-		vl.text = "Volume: %d%%" % int(v * 100)
-		Core.music.volume_db = linear_to_db(maxf(.001, v * .6))
+	var ti := maxi(0, SONGS.find(S.get("track", SONGS[0])))
+	var tb := btn(vb, "", func(): pass, 26, 60)
+	tb.text = "Song: " + SONG_NAMES[ti] + "  (tap for next)"
+	tb.pressed.connect(func():
+		ti = (ti + 1) % SONGS.size()
+		S.track = SONGS[ti]
+		tb.text = "Song: " + SONG_NAMES[ti] + "  (tap for next)"
+		Core.cur_track = ""
+		Core.stop_music()
+		Core.play_music(ti)
 		Core.persist())
-	vb.add_child(sl)
-	btn(vb, "Replay tutorial", func(): show_tut(0, show_settings))
-	btn(vb, "Restore backup save", show_backups)
-	btn(vb, "BACK", show_main)
+	vol_slider(vb, "Music volume", "mv", func(): Core.music.volume_db = linear_to_db(maxf(.001, .35 * float(Core.save.set.get("mv", 1.0)))))
+	vol_slider(vb, "Sound volume", "sv", func(): Core.sfx("pickup", 1.0))
+	var h := hrow(vb)
+	btn(h, "Story", show_comic, 24, 60)
+	btn(h, "Tutorial", func(): show_tut(0, show_settings), 24, 60)
+	btn(h, "Saves", show_saves, 24, 60)
+	btn(vb, "BACK", show_main, 28, 66)
+
+func show_comic(i: int = 1) -> void:
+	if i > 5:
+		show_settings()
+		return
+	var vb := new_ov(.0, "panel_0%d" % i)
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 520)
+	vb.add_child(sp)
+	btn(vb, "TAP TO CONTINUE", func(): show_comic(i + 1), 26, 64)
+
+func show_saves() -> void:
+	var vb := new_ov(.88)
+	lbl(vb, "SAVES AND BACKUPS", 40, Color(1, .85, .5))
+	var msg := lbl(vb, "Export makes a code. To import, paste a code below and press IMPORT.", 18)
+	var te := TextEdit.new()
+	te.custom_minimum_size = Vector2(0, 130)
+	te.add_theme_font_size_override("font_size", 16)
+	te.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	vb.add_child(te)
+	var h := hrow(vb)
+	btn(h, "EXPORT CODE", func():
+		te.text = Marshalls.utf8_to_base64(JSON.stringify(Core.save))
+		DisplayServer.clipboard_set(te.text)
+		msg.text = "Code made and copied.", 22, 60)
+	btn(h, "IMPORT CODE", func():
+		var raw := Marshalls.base64_to_utf8(te.text.strip_edges())
+		var d = JSON.parse_string(raw)
+		if d is Dictionary and d.has("gold"):
+			Core.save = Core.def_save()
+			Core._merge(Core.save, d)
+			Core.persist()
+			msg.text = "Imported!"
+		else:
+			msg.text = "That code did not work.", 22, 60)
+	btn(vb, "Restore a backup", show_backups, 24, 60)
+	btn(vb, "BACK", show_settings, 28, 66)
 
 func show_backups() -> void:
 	var vb := new_ov(.85)
@@ -368,7 +487,7 @@ func show_backups() -> void:
 					show_main())
 	if not any:
 		lbl(vb, "No backups yet.", 20)
-	btn(vb, "BACK", show_settings)
+	btn(vb, "BACK", show_saves)
 
 func show_profiles() -> void:
 	var vb := new_ov(.85)
