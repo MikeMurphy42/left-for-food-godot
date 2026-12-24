@@ -1,0 +1,40 @@
+name: Publish game
+
+# Runs on every push to main that changes the web build, or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "index.*"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zip the web build
+        run: |
+          zip build.zip index.*
+          ls -la build.zip
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCH_API_KEY }}
+        run: |
+          curl -L -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -o butler.zip -d butler
+          chmod +x butler/butler
+          ./butler/butler push build.zip majikninja/vampire-hunter:html5 --userversion "${GITHUB_SHA::7}"
+
+      - name: Copy the build to Backblaze B2
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APP_KEY }}
+        run: |
+          pip install "b2>=4,<5"
+          b2 account authorize
+          b2 file upload mikes-game-files build.zip "vampire-hunter/builds/vampire-hunter-${GITHUB_SHA::7}.zip"
+          b2 file upload mikes-game-files build.zip "vampire-hunter/builds/vampire-hunter-latest.zip"
