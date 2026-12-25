@@ -213,7 +213,13 @@ func stop_begin() -> void:
 		spawn_boss(S.get("hp", 1.0))
 
 func story_tick(dt: float) -> void:
-	if G.stopDone or story_stop >= STOPS().size():
+	if G.stopDone:
+		# Counts only while playing, so a level-up card or pause delays this and never cancels it.
+		G.endT += dt
+		if G.endT > 1.6:
+			stop_outro()
+		return
+	if story_stop >= STOPS().size():
 		return
 	var S: Dictionary = STOPS()[story_stop]
 	G.stopT += dt
@@ -236,6 +242,7 @@ func story_tick(dt: float) -> void:
 
 func stop_clear() -> void:
 	G.stopDone = true
+	G.endT = 0.0
 	var S: Dictionary = STOPS()[story_stop]
 	for z in zs:
 		if not z.dead:
@@ -245,11 +252,8 @@ func stop_clear() -> void:
 	Core.save.gems += 1
 	say("AREA CLEARED  +1 gem", 3.0)
 	Core.sfx("level")
-	get_tree().create_timer(1.6).timeout.connect(stop_outro)
 
 func stop_outro() -> void:
-	if st != "play":
-		return
 	var S: Dictionary = STOPS()[story_stop]
 	var note: String = Core.NOTES[(story_stop * 2 + note_n) % Core.NOTES.size()]
 	note_n += 1
