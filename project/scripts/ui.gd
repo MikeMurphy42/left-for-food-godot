@@ -14,6 +14,9 @@ var theme_: Theme
 var pause_ov: Control
 var kp_code := ""
 var tut_i := 0
+var at_home := false       # the main menu is showing
+var held: Control          # cards, shop or story waiting under the pause menu
+var hold_btn: Button
 
 func _ready() -> void:
 	layer = 10
@@ -52,6 +55,71 @@ func _ready() -> void:
 	hud.draw.connect(draw_hud)
 	hud.visible = false
 	root.add_child(hud)
+	hold_btn = Button.new()
+	hold_btn.text = "II"
+	hold_btn.add_theme_font_size_override("font_size", 30)
+	hold_btn.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	hold_btn.position = Vector2(-96, 86)
+	hold_btn.custom_minimum_size = Vector2(80, 80)
+	hold_btn.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	hold_btn.pressed.connect(hold)
+	hold_btn.z_index = 5
+	hold_btn.hide()
+	root.add_child(hold_btn)
+
+func _process(_dt: float) -> void:
+	hold_btn.visible = can_hold()
+
+# ------------------------------------------------------------ pause and leave from anywhere
+func can_hold() -> bool:
+	return is_instance_valid(game) and held == null and ov != null and game.st in ["level", "shop", "story"]
+
+func hold() -> void:
+	if can_hold():
+		held = ov
+		held.hide()
+		ov = null
+		show_pause(game)
+
+func unhold() -> void:
+	clear_ov()
+	ov = held
+	held = null
+	ov.show()
+
+# Closes the top screen. False if there is nothing left to close.
+func back() -> bool:
+	if held:
+		unhold()
+		return true
+	if can_hold():
+		hold()
+		return true
+	if is_instance_valid(game) and game.st in ["play", "pause"]:
+		game.toggle_pause()
+		return true
+	if ov and not at_home:
+		var list := ov.find_children("*", "Button", true, false)
+		for t: String in ["BACK", "SKIP", "MAIN MENU", "CLOSE", "CANCEL", "GOT IT", "OK", "TAP TO CONTINUE"]:
+			for b: Button in list:
+				if b.text == t:
+					b.pressed.emit()
+					return true
+	return not at_home
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+		if held or not (is_instance_valid(game) and game.st in ["play", "pause"]):
+			back()
+			get_viewport().set_input_as_handled()
+
+# The phone was turned: fit the open screen to the new shape.
+func refit() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	for o: Control in [ov, held]:
+		if o:
+			(o.get_meta("cc") as Control).custom_minimum_size = vs - Vector2(8, 8)
+			(o.get_meta("vb") as Control).custom_minimum_size.x = minf(vs.x - 24, 760)
 
 # ------------------------------------------------------------ helpers
 func clear_ov() -> void:
@@ -61,6 +129,7 @@ func clear_ov() -> void:
 
 func new_ov(dim: float = .82, bg_img: String = "") -> VBoxContainer:
 	clear_ov()
+	at_home = false
 	ov = Control.new()
 	ov.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(ov)
@@ -90,6 +159,9 @@ func new_ov(dim: float = .82, bg_img: String = "") -> VBoxContainer:
 	cc.add_child(vb)
 	# make the center container fill the viewport so content centres vertically
 	cc.custom_minimum_size = get_viewport().get_visible_rect().size - Vector2(8, 8)
+	ov.set_meta("cc", cc)
+	ov.set_meta("vb", vb)
+	root.move_child(hold_btn, -1)
 	return vb
 
 func lbl(vb: Control, t: String, sz: int = 22, col: Color = Color.WHITE, center: bool = true, minw: float = 300.0) -> Label:
@@ -256,7 +328,11 @@ func show_main() -> void:
 	hud.visible = false
 	Core.stop_music()
 	Core.play_music(0)
+	if held:
+		held.queue_free()
+		held = null
 	var vb := new_ov(.35, "menu_background")
+	at_home = true
 	var lg := TextureRect.new()
 	lg.texture = Core.tex("logo_left_for_food")
 	lg.custom_minimum_size = Vector2(0, 170)
@@ -772,12 +848,16 @@ func show_pause(g: Node2D) -> void:
 	var vb := new_ov(.7)
 	lbl(vb, "PAUSED", 56, Color(1, .85, .5))
 	btn(vb, "RESUME", func():
+		if held:
+			unhold()
+		else:
+			clear_ov()
+			g.toggle_pause(), 34, 84)
+	btn(vb, "SETTINGS", func(): show_settings_pause(g), 30, 78)
+	btn(vb, "LEAVE", func():
 		clear_ov()
-		g.toggle_pause(), 28, 64)
-	btn(vb, "SETTINGS", func(): show_settings_pause(g))
-	btn(vb, "LEAVE RUN (keep the gold you earned)", func():
-		clear_ov()
-		quit_run.emit(), 22, 58)
+		quit_run.emit(), 30, 78)
+	lbl(vb, "You keep the gold you earned.", 20, Color(1, .9, .6))
 
 func show_settings_pause(g: Node2D) -> void:
 	var vb := new_ov(.8)
@@ -807,7 +887,7 @@ func show_over(res: Dictionary) -> void:
 	for a in res.ach:
 		lbl(vb, "AWARD: " + a.nm + " - " + a.ds, 22, Color(.6, 1, .8))
 	btn(vb, "PLAY AGAIN", func(): start_game("story" if res.story else "endless"), 28, 64)
-	btn(vb, "MAIN MENU", show_main)
+	btn(vb, "MAIN MENU", func(): quit_run.emit(), 28, 64)
 
 # ------------------------------------------------------------ between-wave shop
 func show_shop(g: Node2D, from_story: bool) -> void:

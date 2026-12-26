@@ -12,7 +12,12 @@ func _ready() -> void:
 	ui = load("res://scripts/ui.gd").new()
 	add_child(ui)
 	ui.play.connect(_on_play)
-	ui.quit_run.connect(_on_quit)
+	ui.quit_run.connect(_on_leave)
+	get_tree().root.size_changed.connect(_fit)
+	_fit()
+	if OS.has_feature("web"):
+		_on_back = JavaScriptBridge.create_callback(_browser_back)
+		JavaScriptBridge.get_interface("window").addEventListener("popstate", _on_back)
 	ui.show_main()
 	var ua := OS.get_cmdline_user_args()
 	if OS.has_feature("web"):
@@ -53,6 +58,48 @@ func _on_play(cfg: Dictionary) -> void:
 	game.to_menu.connect(_on_quit)
 	game.start(cfg, ui, ui.hud)
 
+# Leaving halfway keeps the gold, kills and best time of the run.
+func _on_leave() -> void:
+	if game and game.st != "over":
+		game.quit_run()
+	else:
+		_on_quit()
+
+# Held upright, the screen is laid out for 720 wide, so text and buttons stay big.
+func _fit() -> void:
+	var w := get_tree().root
+	var want := Vector2i(720, 1280) if w.size.y > w.size.x else Vector2i(1280, 720)
+	if w.content_scale_size != want:
+		w.content_scale_size = want
+	ui.refit.call_deferred()
+
+# ---- the phone's (or browser's) Back button closes one screen instead of leaving
+var _on_back: JavaScriptObject
+var _guarded := false
+var _leaving := false
+
+func _watch_back() -> void:
+	if _on_back == null or _leaving:
+		return
+	var deep: bool = game != null or not ui.at_home
+	if deep and not _guarded:
+		_guarded = true
+		JavaScriptBridge.eval("history.pushState({game: 1}, '')", true)
+	elif not deep and _guarded:
+		_leaving = true
+		JavaScriptBridge.eval("history.back()", true)
+
+func _browser_back(_args: Array) -> void:
+	_guarded = false
+	if _leaving:
+		_leaving = false
+	else:
+		ui.back()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and ui and not ui.back():
+		get_tree().quit()
+
 func _on_quit() -> void:
 	if game:
 		game.queue_free()
@@ -78,6 +125,7 @@ func _start_bot() -> void:
 	ui.start_game(bot_mode)
 
 func _process(dt: float) -> void:
+	_watch_back()
 	if not bot_on:
 		return
 	bot_t += dt

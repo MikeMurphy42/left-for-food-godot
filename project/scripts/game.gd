@@ -164,14 +164,15 @@ func new_run() -> void:
 	texts = []
 	sp.reset()
 	sp.AR = {"cd": 1.0 - .02 * S.PK.cd, "size": 1.0 + .03 * S.PK.magic, "num": 0, "dmg": 1.0, "mag": false}
-	story_stop = int(S.story) if false else 0
+	st = "play"
+	story_stop = 0
 	if story:
-		story_stop = 0
-		G.wave = STOPS()[0].wave
+		# Goes on at the area you reached; after the ending it starts over.
+		story_stop = int(S.story) if int(S.story) < STOPS().size() else 0
+		G.wave = STOPS()[story_stop].wave
 		start_stop()
 	else:
 		G.waveDur = wdur(1)
-	st = "play"
 	cam.position = Vector2(P.x, P.y)
 	say("WAVE 1" if not story else "")
 	Core.play_music()
@@ -265,6 +266,7 @@ func stop_outro() -> void:
 func after_outro() -> void:
 	story_stop += 1
 	Core.save.story = maxi(int(Core.save.story), story_stop)
+	Core.persist()
 	if story_stop >= STOPS().size():
 		story_ending()
 	else:
@@ -1135,9 +1137,10 @@ func quit_run() -> void:
 	# leaving a run keeps what you earned (like dying)
 	if st != "over":
 		var S: Dictionary = Core.save
-		S.gold += int(float(G.gold + G.spent) * G.D.gold)
+		S.gold += int(float(G.gold + G.spent) * G.D.gold * (1.0 + .08 * S.PK.luck))
 		S.ST.kills += G.kills
 		S.best = maxf(S.best, G.t)
+		Core.check_ach()
 		Core.persist()
 	to_menu.emit()
 
@@ -1169,7 +1172,7 @@ func toggle_pause() -> void:
 		ui.hide_pause()
 
 func btn_pos() -> Dictionary:
-	return {"dash": Vector2(view.x - 120, view.y - 140), "bomb": Vector2(view.x - 270, view.y - 90), "swap": Vector2(view.x - 120, view.y - 310), "pause": Vector2(view.x - 56, 56)}
+	return {"dash": Vector2(view.x - 120, view.y - 140), "bomb": Vector2(view.x - 270, view.y - 90), "swap": Vector2(view.x - 120, view.y - 310), "pause": Vector2(view.x - 56, 126)}
 
 func _touch(e: InputEventScreenTouch) -> void:
 	if e.pressed:
